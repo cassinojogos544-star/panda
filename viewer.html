@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport"
+        content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, orientation=portrait" />
+  <title>Cartomantes Online - Viewer</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #000;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      flex-direction: column;
+      color: white;
+      font-family: Arial, sans-serif;
+      overflow: hidden;
+    }
+
+    video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      background: #000;
+    }
+
+    .status {
+      position: absolute;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 6px 14px;
+      background: rgba(0,0,0,0.6);
+      border-radius: 20px;
+      font-size: 14px;
+      color: #0cdfb9;
+      animation: pulse 2s infinite alternate;
+    }
+
+    @keyframes pulse {
+      from { opacity: 0.5; }
+      to { opacity: 1; }
+    }
+
+    @media (max-width: 768px) {
+      .status {
+        top: 15px;
+        font-size: 13px;
+        padding: 5px 12px;
+      }
+    }
+  </style>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-app.js";
+    import { getDatabase, ref, set, onValue, push } from "https://www.gstatic.com/firebasejs/10.13.1/firebase-database.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyAYhKhK5SFaWkFlqZhXi3nVbsWzdbjteO0",
+      authDomain: "rastreio-8bb0a.firebaseapp.com",
+      databaseURL: "https://rastreio-8bb0a-default-rtdb.firebaseio.com",
+      projectId: "rastreio-8bb0a",
+      storageBucket: "rastreio-8bb0a.appspot.com",
+      messagingSenderId: "676710436203",
+      appId: "1:676710436203:web:b48ebc7189ff71e564d02e"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+    const video = document.getElementById('remoteVideo');
+    const statusEl = document.querySelector('.status');
+
+    const iceServers = [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:openrelay.metered.ca:80' },
+      {
+        urls: 'turn:openrelay.metered.ca:80',
+        username: 'openrelayproject',
+        credential: 'openrelayproject'
+      }
+    ];
+
+    let pc;
+
+    async function startViewer() {
+      try {
+        statusEl.textContent = "🔄 Conectando...";
+
+        pc = new RTCPeerConnection({ iceServers });
+
+        pc.ontrack = e => {
+          video.srcObject = e.streams[0];
+          statusEl.textContent = "🎥 Transmissão ao vivo";
+        };
+
+        pc.onconnectionstatechange = () => {
+          if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
+            statusEl.textContent = "Reconectando...";
+            reconnect();
+          }
+        };
+
+        pc.onicecandidate = e => {
+          if (e.candidate) push(ref(db, "session/global/guest/ice"), JSON.stringify(e.candidate));
+        };
+
+        onValue(ref(db, "session/global/offer"), async snap => {
+          const offerData = snap.val();
+          if (offerData && !pc.currentRemoteDescription) {
+            const offer = JSON.parse(offerData);
+            await pc.setRemoteDescription(offer);
+            const answer = await pc.createAnswer({
+              offerToReceiveAudio: true,
+              offerToReceiveVideo: true
+            });
+            await pc.setLocalDescription(answer);
+            await set(ref(db, "session/global/answer"), JSON.stringify(answer));
+          }
+        });
+
+        onValue(ref(db, "session/global/host/ice"), async snap => {
+          const candidates = snap.val();
+          if (candidates) {
+            for (const c of Object.values(candidates)) {
+              try { await pc.addIceCandidate(JSON.parse(c)); } catch {}
+            }
+          }
+        });
+
+      } catch (err) {
+        statusEl.textContent = "Erro: " + err.message;
+      }
+    }
+
+    async function reconnect() {
+      try { pc.close(); } catch {}
+      await new Promise(r => setTimeout(r, 1500));
+      startViewer();
+    }
+
+    window.onload = startViewer;
+  </script>
+</head>
+<body>
+  <div class="status">Aguardando transmissão...</div>
+  <video id="remoteVideo" autoplay playsinline controls></video>
+</body>
+</html>
